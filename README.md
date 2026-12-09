@@ -12,6 +12,8 @@ Drop `mcplock` in front of any `stdio` or Streamable HTTP MCP server in 10 secon
 - **Live 3-attack demo:** `mcplock demo`
 - **Offline CI red-team suite (15 attacks):** `mcplock redteam`
 
+![mcplock live demo and 15-attack red-team suite](docs/assets/mcplock-demo.gif)
+
 ```bash
 # Protect any local stdio MCP server
 mcplock wrap -- npx @modelcontextprotocol/server-filesystem .
