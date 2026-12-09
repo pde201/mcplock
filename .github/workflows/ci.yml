@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-redteam:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit & stdio integration tests
+        run: cargo test --locked
+      - name: Run offline 15-attack red-team suite
+        run: cargo run --locked -- redteam
+      - name: Run live demo smoke test
+        run: cargo run --locked -- demo
+      - name: Build release binary
+        run: cargo build --release --locked

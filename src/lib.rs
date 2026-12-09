@@ -1,7 +1,9 @@
 pub mod audit;
 pub mod config;
 pub mod demo;
+pub mod http_proxy;
 pub mod lockfile;
 pub mod proxy;
+pub mod redteam;
 pub mod scanner;
 pub mod taint;

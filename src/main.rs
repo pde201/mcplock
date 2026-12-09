@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use mcplock::audit::AuditLog;
 use mcplock::config::{LockMode, PolicyConfig};
 use mcplock::demo::run_demo;
+use mcplock::http_proxy::run_http_proxy;
 use mcplock::proxy::run_stdio_proxy;
+use mcplock::redteam::{print_redteam_report, run_redteam};
 use mcplock::taint::FirewallEngine;
 
 const EXAMPLE_POLICY: &str = include_str!("../mcplock.example.yaml");
@@ -51,6 +53,37 @@ enum Commands {
         command: Vec<String>,
     },
 
+    /// Run a Streamable HTTP / JSON-RPC MCP security reverse proxy in front of a remote MCP server
+    Http {
+        /// Local listen address (host:port)
+        #[arg(long, default_value = "127.0.0.1:8787")]
+        listen: String,
+
+        /// Upstream remote MCP HTTP endpoint URL
+        #[arg(long)]
+        upstream: String,
+
+        /// Path to mcplock.yaml policy file (uses secure defaults if omitted or absent)
+        #[arg(long)]
+        policy: Option<PathBuf>,
+
+        /// Logical server name used as the key in mcp-lock.json
+        #[arg(long, default_value = "remote-mcp")]
+        server: String,
+
+        /// Override lockfile path
+        #[arg(long)]
+        lockfile: Option<PathBuf>,
+
+        /// Override lock mode: tofu | strict | warn
+        #[arg(long)]
+        lock_mode: Option<String>,
+
+        /// Override SQLite audit DB path
+        #[arg(long)]
+        audit_db: Option<PathBuf>,
+    },
+
     /// Write a starter mcplock.yaml policy file in the current directory
     Init {
         /// Output path for the policy file
@@ -60,6 +93,13 @@ enum Commands {
         /// Overwrite existing policy file
         #[arg(long)]
         force: bool,
+    },
+
+    /// Run 15 offline MCP red-team attack scenarios against your policy (exits 1 on any bypass)
+    Redteam {
+        /// Path to mcplock.yaml policy file (uses secure defaults if omitted)
+        #[arg(long)]
+        policy: Option<PathBuf>,
     },
 
     /// Show recent forensic audit events from SQLite
@@ -93,8 +133,40 @@ fn parse_lock_mode(s: &str) -> Result<LockMode> {
         "tofu" => Ok(LockMode::Tofu),
         "strict" => Ok(LockMode::Strict),
         "warn" => Ok(LockMode::Warn),
-        other => bail!("invalid --lock-mode '{}': expected tofu | strict | warn", other),
+        other => bail!(
+            "invalid --lock-mode '{}': expected tofu | strict | warn",
+            other
+        ),
     }
+}
+
+fn load_policy_with_overrides(
+    policy: Option<PathBuf>,
+    lockfile: Option<PathBuf>,
+    lock_mode: Option<String>,
+    audit_db: Option<PathBuf>,
+) -> Result<PolicyConfig> {
+    let mut cfg = match policy {
+        Some(ref p) => PolicyConfig::load(p)?,
+        None => {
+            let default_path = PathBuf::from("mcplock.yaml");
+            if default_path.exists() {
+                PolicyConfig::load(&default_path)?
+            } else {
+                PolicyConfig::default()
+            }
+        }
+    };
+    if let Some(lf) = lockfile {
+        cfg.lockfile = lf;
+    }
+    if let Some(ref mode_str) = lock_mode {
+        cfg.lock_mode = parse_lock_mode(mode_str)?;
+    }
+    if let Some(db) = audit_db {
+        cfg.audit_db = db;
+    }
+    Ok(cfg)
 }
 
 fn main() -> Result<()> {
@@ -110,7 +182,10 @@ fn main() -> Result<()> {
             }
             std::fs::write(&out, EXAMPLE_POLICY)?;
             println!("Wrote default mcplock policy to {}", out.display());
-            println!("Next: mcplock wrap --policy {} -- <your-mcp-server-cmd>", out.display());
+            println!(
+                "Next: mcplock wrap --policy {} -- <your-mcp-server-cmd>",
+                out.display()
+            );
         }
 
         Commands::Wrap {
@@ -121,33 +196,41 @@ fn main() -> Result<()> {
             audit_db,
             command,
         } => {
-            let mut cfg = match policy {
-                Some(ref p) => PolicyConfig::load(p)?,
-                None => {
-                    let default_path = PathBuf::from("mcplock.yaml");
-                    if default_path.exists() {
-                        PolicyConfig::load(&default_path)?
-                    } else {
-                        PolicyConfig::default()
-                    }
-                }
-            };
-            if let Some(lf) = lockfile {
-                cfg.lockfile = lf;
-            }
-            if let Some(ref mode_str) = lock_mode {
-                cfg.lock_mode = parse_lock_mode(mode_str)?;
-            }
-            if let Some(db) = audit_db {
-                cfg.audit_db = db;
-            }
-
+            let cfg = load_policy_with_overrides(policy, lockfile, lock_mode, audit_db)?;
             let audit = AuditLog::open(&cfg.audit_db)?;
             let session_id = format!("sess-{}", Utc::now().timestamp_millis());
             let engine = FirewallEngine::new(session_id, server, cfg, Some(audit))?;
             let exit_code = run_stdio_proxy(engine, &command)?;
             if exit_code != 0 {
                 std::process::exit(exit_code);
+            }
+        }
+
+        Commands::Http {
+            listen,
+            upstream,
+            policy,
+            server,
+            lockfile,
+            lock_mode,
+            audit_db,
+        } => {
+            let cfg = load_policy_with_overrides(policy, lockfile, lock_mode, audit_db)?;
+            let audit = AuditLog::open(&cfg.audit_db)?;
+            let session_id = format!("http-{}", Utc::now().timestamp_millis());
+            let engine = FirewallEngine::new(session_id, server, cfg, Some(audit))?;
+            run_http_proxy(engine, &listen, &upstream)?;
+        }
+
+        Commands::Redteam { policy } => {
+            let cfg = match policy {
+                Some(ref p) => PolicyConfig::load(p)?,
+                None => PolicyConfig::default(),
+            };
+            let report = run_redteam(&cfg)?;
+            print_redteam_report(&report);
+            if !report.all_passed() {
+                std::process::exit(1);
             }
         }
 
