@@ -1,0 +1,64 @@
+# mcplock policy configuration
+# Drop in front of any stdio MCP server:
+#   mcplock wrap --policy mcplock.yaml -- npx @modelcontextprotocol/server-filesystem .
+
+version: 1
+
+# Lockfile enforcement:
+#   tofu   = Trust On First Use (auto-create mcp-lock.json on first tools/list, block any later drift)
+#   strict = Require an existing mcp-lock.json and fail closed if missing or modified
+#   warn   = Log drift warnings without blocking
+lock_mode: tofu
+lockfile: mcp-lock.json
+
+# SQLite forensic audit log path
+audit_db: mcplock-audit.sqlite
+
+# Hard execution budgets per session (prevents infinite loops & runaway tool spam)
+budgets:
+  max_calls_per_session: 100
+  max_consecutive_same_tool: 8
+  max_response_bytes: 524288  # 512 KB cap on raw tool output
+
+# Optional allow/deny globs on tool names (deny takes precedence)
+tools:
+  allow: ["*"]
+  deny:
+    - "delete_database"
+    - "drop_table"
+
+# Cross-tool taint tracking:
+# Once an untrusted source tool returns data in a session, the session is marked TAINTED.
+# While tainted, sensitive sink tools are blocked (or require explicit approval in Cloud/Pro).
+taint:
+  enabled: true
+  block_sinks_when_tainted: true
+  untrusted_sources:
+    - "fetch_*"
+    - "web_*"
+    - "http_get*"
+    - "browse_*"
+    - "read_email*"
+    - "search_web*"
+    - "jira_*"
+    - "slack_read*"
+    - "rag_*"
+  sensitive_sinks:
+    - "bash"
+    - "exec*"
+    - "shell*"
+    - "run_command"
+    - "send_email*"
+    - "http_post*"
+    - "http_put*"
+    - "write_file"
+    - "delete_*"
+    - "db_write*"
+
+# Deterministic scanners (zero LLM on the hot path, <2ms)
+scanners:
+  scan_tool_descriptions: true
+  scan_tool_responses: true
+  block_prompt_injection: true
+  block_secret_exfiltration: true
+  redact_secrets_in_responses: true

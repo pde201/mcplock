@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+mcplock-audit.sqlite
