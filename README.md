@@ -47,7 +47,19 @@ Heavy enterprise gateways solve OAuth and Kubernetes routing. **`mcplock` solves
 
 ## Quickstart
 
-### Build from source
+### Install prebuilt binary (macOS & Linux, SHA-256 verified)
+```bash
+curl -fsSL https://raw.githubusercontent.com/pde201/mcplock/main/install.sh | sh
+mcplock demo
+```
+
+### Or install with Cargo
+```bash
+cargo install mcplock
+mcplock demo
+```
+
+### Or build from source
 ```bash
 git clone https://github.com/pde201/mcplock.git
 cd mcplock

@@ -4,9 +4,12 @@ version = "0.1.0"
 edition = "2021"
 description = "Deterministic security firewall, tool-pinning lockfile, and cross-tool taint tracker for MCP servers."
 license = "Apache-2.0"
+readme = "README.md"
+homepage = "https://pde201.github.io/mcplock/"
 repository = "https://github.com/pde201/mcplock"
 keywords = ["mcp", "security", "ai", "agents", "firewall"]
 categories = ["command-line-utilities", "development-tools"]
+exclude = ["docs/*", ".github/*", "install.sh"]
 
 [dependencies]
 anyhow = "1"

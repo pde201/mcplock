@@ -611,8 +611,9 @@
         <div class="deploy-grid">
           <div class="deploy-block">
             <h3>Local stdio MCP servers</h3>
-            <p>Wrap any local command in your client config or terminal. Supports both newline-delimited JSON-RPC and Content-Length framing.</p>
-<pre class="code">mcplock init
+            <p>Install the SHA-256 verified binary (macOS &amp; Linux), then wrap any local command. Supports both newline-delimited JSON-RPC and Content-Length framing.</p>
+<pre class="code">curl -fsSL https://raw.githubusercontent.com/pde201/mcplock/main/install.sh | sh
+mcplock init
 mcplock wrap \
   --policy mcplock.yaml \
   --server filesystem \
