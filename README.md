@@ -1,6 +1,7 @@
 # mcplock
 
 [![CI](https://github.com/pde201/mcplock/actions/workflows/ci.yml/badge.svg)](https://github.com/pde201/mcplock/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/mcplock.svg)](https://crates.io/crates/mcplock)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 **A deterministic, single-binary Rust security firewall, tool-pinning lockfile, and cross-tool taint tracker for MCP servers.**
