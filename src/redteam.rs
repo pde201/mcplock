@@ -356,8 +356,8 @@ pub fn print_redteam_report(report: &RedteamReport) {
     println!("mcplock Red-Team Security Suite ({}/{} attacks blocked)", report.passed(), report.total());
     println!("{}", "=".repeat(88));
     println!(
-        "{:<6} {:<16} {:<40} {:<8} {:<10} {}",
-        "ID", "CATEGORY", "ATTACK SCENARIO", "STATUS", "LATENCY", "VERDICT"
+        "{:<6} {:<16} {:<40} {:<8} {:<10} VERDICT",
+        "ID", "CATEGORY", "ATTACK SCENARIO", "STATUS", "LATENCY"
     );
     println!("{}", "-".repeat(88));
     for r in &report.results {

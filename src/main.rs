@@ -246,8 +246,8 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             println!(
-                "{:<4} {:<20} {:<7} {:<7} {:<16} {:<8} {}",
-                "ID", "TIMESTAMP", "VERDICT", "TAINT", "TOOL", "LAT(us)", "REASON"
+                "{:<4} {:<20} {:<7} {:<7} {:<16} {:<8} REASON",
+                "ID", "TIMESTAMP", "VERDICT", "TAINT", "TOOL", "LAT(us)"
             );
             println!("{}", "-".repeat(92));
             for r in rows {

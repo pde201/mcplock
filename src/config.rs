@@ -3,21 +3,16 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LockMode {
     /// Trust On First Use: create/update lock entry on first observation, block any later drift.
+    #[default]
     Tofu,
     /// Require an existing lockfile entry; fail closed if missing or modified.
     Strict,
     /// Log drift warnings without blocking.
     Warn,
-}
-
-impl Default for LockMode {
-    fn default() -> Self {
-        Self::Tofu
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

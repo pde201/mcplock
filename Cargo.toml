@@ -1,6 +1,6 @@
 [package]
 name = "mcplock"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Deterministic security firewall, tool-pinning lockfile, and cross-tool taint tracker for MCP servers."
 license = "Apache-2.0"

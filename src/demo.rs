@@ -15,9 +15,11 @@ pub fn run_demo() -> Result<()> {
     let lockfile = dir.path().join("mcp-lock.json");
     let audit_db = dir.path().join("mcplock-demo-audit.sqlite");
 
-    let mut policy = PolicyConfig::default();
-    policy.lockfile = lockfile.clone();
-    policy.audit_db = audit_db.clone();
+    let policy = PolicyConfig {
+        lockfile: lockfile.clone(),
+        audit_db: audit_db.clone(),
+        ..Default::default()
+    };
 
     let audit = AuditLog::open(&audit_db)?;
     let mut engine = FirewallEngine::new(
@@ -29,7 +31,10 @@ pub fn run_demo() -> Result<()> {
 
     println!();
     println!("========================================================================");
-    println!("  mcplock v0.1.0 - Deterministic MCP Security Firewall Live Demo");
+    println!(
+        "  mcplock v{} - Deterministic MCP Security Firewall Live Demo",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("  Zero LLM on the hot path | Sub-millisecond enforcement");
     println!("========================================================================");
     println!();
