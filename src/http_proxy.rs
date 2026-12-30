@@ -156,7 +156,11 @@ pub fn run_http_proxy(
                 let decision = {
                     let mut guard = engine.lock().unwrap();
                     if method == "tools/list" {
-                        guard.inspect_tools_list(&result_val)
+                        let is_cursor_request = msg
+                            .pointer("/params/cursor")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| !c.is_empty());
+                        guard.inspect_tools_list_page(&result_val, is_cursor_request)
                     } else if let Some(ref tool_name) = tool_name_opt {
                         guard.inspect_tool_response(tool_name, &result_val)
                     } else {

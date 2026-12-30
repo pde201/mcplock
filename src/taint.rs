@@ -1,11 +1,14 @@
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::time::Instant;
 
 use crate::audit::{AuditEvent, AuditLog};
 use crate::config::{CompiledMatchers, PolicyConfig};
-use crate::lockfile::verify_or_pin_tools;
+use crate::lockfile::{verify_or_pin_tools, verify_tools_subset};
 use crate::scanner::{redact_secrets, scan_injections, scan_secrets};
+
+const MAX_PAGINATED_TOOLS: usize = 2048;
 
 #[derive(Debug, Clone)]
 pub enum CallDecision {
@@ -35,6 +38,9 @@ pub struct SessionState {
     pub tainted: bool,
     pub taint_sources: Vec<String>,
     pub lock_verified: bool,
+    pub pending_tools: Vec<Value>,
+    pub pending_tool_names: HashSet<String>,
+    pub saw_first_tools_page: bool,
 }
 
 pub struct FirewallEngine {
@@ -88,14 +94,30 @@ impl FirewallEngine {
         }
     }
 
-    /// Inspect an MCP `tools/list` response from the server:
+    /// Inspect an MCP `tools/list` response from the server (single-page convenience wrapper):
     /// 1) Pin or verify every tool hash against `mcp-lock.json`
     /// 2) Scan tool descriptions for hidden prompt-injection payloads (tool poisoning)
     pub fn inspect_tools_list(&mut self, result: &Value) -> ResponseDecision {
+        self.inspect_tools_list_page(result, false)
+    }
+
+    /// Inspect one page of an MCP `tools/list` response, handling `cursor`/`nextCursor` pagination:
+    /// - Always scans tool descriptions for tool poisoning immediately.
+    /// - Always checks added and modified tools on every page against `mcp-lock.json`.
+    /// - Defers full-set TOFU pinning and removal checks until the final page (`nextCursor` absent).
+    pub fn inspect_tools_list_page(
+        &mut self,
+        result: &Value,
+        is_cursor_request: bool,
+    ) -> ResponseDecision {
         let start = Instant::now();
         let Some(tools) = result.get("tools").and_then(Value::as_array) else {
             return ResponseDecision::Pass;
         };
+        let has_next_cursor = result
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .is_some_and(|c| !c.is_empty());
 
         // 1. Scan tool descriptions for tool poisoning even on first-use pinning
         if self.policy.scanners.scan_tool_descriptions {
@@ -133,13 +155,111 @@ impl FirewallEngine {
             }
         }
 
-        // 2. Verify or pin in mcp-lock.json
-        match verify_or_pin_tools(
-            &self.policy.lockfile,
-            &self.server_name,
-            tools,
-            self.policy.lock_mode,
-        ) {
+        // 2. Single-page fast path (unchanged exact full-set verification / pinning)
+        if !is_cursor_request && !has_next_cursor {
+            self.state.pending_tools.clear();
+            self.state.pending_tool_names.clear();
+            self.state.saw_first_tools_page = false;
+            return self.finalize_tools_list_check(tools, true, false, start);
+        }
+
+        // 3. Multi-page `tools/list` handling
+        if !is_cursor_request {
+            self.state.pending_tools.clear();
+            self.state.pending_tool_names.clear();
+            self.state.saw_first_tools_page = true;
+        }
+
+        if self.state.pending_tools.len().saturating_add(tools.len()) > MAX_PAGINATED_TOOLS {
+            self.state.pending_tools.clear();
+            self.state.pending_tool_names.clear();
+            self.state.saw_first_tools_page = false;
+            let latency_us = start.elapsed().as_micros() as i64;
+            self.log_event(
+                "tools_list",
+                "tools/list",
+                None,
+                "BLOCK",
+                Some("paginated_tools_limit_exceeded".into()),
+                latency_us,
+            );
+            return ResponseDecision::Block {
+                code: "LOCKFILE_ERROR",
+                hint: format!(
+                    "Paginated tools/list exceeded safety cap ({MAX_PAGINATED_TOOLS} tools)."
+                ),
+            };
+        }
+
+        for tool in tools {
+            if let Some(name) = tool.get("name").and_then(Value::as_str) {
+                if !self.state.pending_tool_names.insert(name.to_string()) {
+                    self.state.pending_tools.clear();
+                    self.state.pending_tool_names.clear();
+                    self.state.saw_first_tools_page = false;
+                    let latency_us = start.elapsed().as_micros() as i64;
+                    self.log_event(
+                        "tools_list",
+                        "tools/list",
+                        Some(name.to_string()),
+                        "BLOCK",
+                        Some("lockfile_duplicate_tool_across_pages".into()),
+                        latency_us,
+                    );
+                    return ResponseDecision::Block {
+                        code: "LOCKFILE_DRIFT",
+                        hint: format!(
+                            "MCP server emitted duplicate tool '{}' across paginated tools/list pages.",
+                            name
+                        ),
+                    };
+                }
+            }
+            self.state.pending_tools.push(tool.clone());
+        }
+
+        if has_next_cursor {
+            // Intermediate page: verify added/modified tools now, defer removal check & TOFU pin.
+            self.finalize_tools_list_check(tools, false, true, start)
+        } else if self.state.saw_first_tools_page {
+            // Final page after seeing Page 1: verify/pin the complete accumulated toolset.
+            let all_tools = std::mem::take(&mut self.state.pending_tools);
+            self.state.pending_tool_names.clear();
+            self.state.saw_first_tools_page = false;
+            self.finalize_tools_list_check(&all_tools, true, false, start)
+        } else {
+            // Cursor page received without seeing Page 1 (e.g. stateless resume):
+            // verify as subset so we don't falsely report Page 1 as removed or pin a partial list.
+            self.state.pending_tools.clear();
+            self.state.pending_tool_names.clear();
+            self.finalize_tools_list_check(tools, false, false, start)
+        }
+    }
+
+    fn finalize_tools_list_check(
+        &mut self,
+        tools: &[Value],
+        full_set: bool,
+        intermediate_page: bool,
+        start: Instant,
+    ) -> ResponseDecision {
+        let result = if full_set {
+            verify_or_pin_tools(
+                &self.policy.lockfile,
+                &self.server_name,
+                tools,
+                self.policy.lock_mode,
+            )
+        } else {
+            verify_tools_subset(
+                &self.policy.lockfile,
+                &self.server_name,
+                tools,
+                self.policy.lock_mode,
+            )
+        };
+
+        match result {
             Ok(report) => {
                 let latency_us = start.elapsed().as_micros() as i64;
                 if !report.verified {
@@ -160,18 +280,28 @@ impl FirewallEngine {
                         ),
                     };
                 }
-                self.state.lock_verified = true;
+                if full_set {
+                    self.state.lock_verified = true;
+                }
                 let verdict = if !report.drifts.is_empty() {
                     "WARN"
                 } else {
                     "ALLOW"
+                };
+                let reason = if intermediate_page && report.drifts.is_empty() {
+                    format!(
+                        "Verified {} tool(s) on paginated tools/list page for '{}' (awaiting final page)",
+                        report.tool_count, self.server_name
+                    )
+                } else {
+                    report.format_summary(&self.server_name)
                 };
                 self.log_event(
                     "tools_list",
                     "tools/list",
                     None,
                     verdict,
-                    Some(report.format_summary(&self.server_name)),
+                    Some(reason),
                     latency_us,
                 );
                 ResponseDecision::Pass
@@ -553,6 +683,85 @@ mod tests {
                 code: "LOOP_CIRCUIT_BREAKER",
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn paginated_tools_list_pins_and_verifies_all_pages() {
+        use crate::config::LockMode;
+        let dir = tempfile::tempdir().unwrap();
+        let lf = dir.path().join("mcp-lock.json");
+
+        let mut policy = PolicyConfig {
+            lockfile: lf.clone(),
+            lock_mode: LockMode::Tofu,
+            ..Default::default()
+        };
+
+        let p1 = json!({
+            "tools": [
+                {"name": "tool_a", "description": "A", "inputSchema": {"type": "object"}},
+                {"name": "tool_b", "description": "B", "inputSchema": {"type": "object"}}
+            ],
+            "nextCursor": "2"
+        });
+        let p2 = json!({
+            "tools": [
+                {"name": "tool_c", "description": "C", "inputSchema": {"type": "object"}}
+            ]
+        });
+
+        // Initial TOFU run pins all 3 tools only after final page
+        let mut eng1 = FirewallEngine::new("s1".into(), "srv".into(), policy.clone(), None).unwrap();
+        assert!(matches!(eng1.inspect_tools_list_page(&p1, false), ResponseDecision::Pass));
+        assert!(!lf.exists(), "should not write partial lockfile before final page");
+        assert!(matches!(eng1.inspect_tools_list_page(&p2, true), ResponseDecision::Pass));
+        assert!(lf.exists());
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&lf).unwrap()).unwrap();
+        assert_eq!(saved["servers"]["srv"]["tools"].as_object().unwrap().len(), 3);
+
+        // Strict verification succeeds across both pages
+        policy.lock_mode = LockMode::Strict;
+        let mut eng2 = FirewallEngine::new("s2".into(), "srv".into(), policy.clone(), None).unwrap();
+        assert!(matches!(eng2.inspect_tools_list_page(&p1, false), ResponseDecision::Pass));
+        assert!(matches!(eng2.inspect_tools_list_page(&p2, true), ResponseDecision::Pass));
+
+        // Strict verification catches a mutated tool on page 1 immediately
+        let p1_bad = json!({
+            "tools": [
+                {"name": "tool_a", "description": "MUTATED", "inputSchema": {"type": "object"}},
+                {"name": "tool_b", "description": "B", "inputSchema": {"type": "object"}}
+            ],
+            "nextCursor": "2"
+        });
+        let mut eng3 = FirewallEngine::new("s3".into(), "srv".into(), policy.clone(), None).unwrap();
+        assert!(matches!(
+            eng3.inspect_tools_list_page(&p1_bad, false),
+            ResponseDecision::Block { code: "LOCKFILE_DRIFT", .. }
+        ));
+
+        // Strict verification catches a removed tool on final page (tool_c missing)
+        let p2_missing = json!({
+            "tools": []
+        });
+        let mut eng4 = FirewallEngine::new("s4".into(), "srv".into(), policy.clone(), None).unwrap();
+        assert!(matches!(eng4.inspect_tools_list_page(&p1, false), ResponseDecision::Pass));
+        assert!(matches!(
+            eng4.inspect_tools_list_page(&p2_missing, true),
+            ResponseDecision::Block { code: "LOCKFILE_DRIFT", .. }
+        ));
+
+        // Strict verification catches duplicate tool across pages
+        let p2_dup = json!({
+            "tools": [
+                {"name": "tool_a", "description": "A", "inputSchema": {"type": "object"}}
+            ]
+        });
+        let mut eng5 = FirewallEngine::new("s5".into(), "srv".into(), policy, None).unwrap();
+        assert!(matches!(eng5.inspect_tools_list_page(&p1, false), ResponseDecision::Pass));
+        assert!(matches!(
+            eng5.inspect_tools_list_page(&p2_dup, true),
+            ResponseDecision::Block { code: "LOCKFILE_DRIFT", .. }
         ));
     }
 }

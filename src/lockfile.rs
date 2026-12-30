@@ -236,12 +236,35 @@ pub fn verify_or_pin_tools(
     tools: &[Value],
     mode: LockMode,
 ) -> Result<VerificationReport> {
+    verify_tools_inner(lockfile_path, server_name, tools, mode, true, true)
+}
+
+/// Verify an intermediate page of a paginated `tools/list`:
+/// catches added and modified tools immediately, while deferring removal checks
+/// and TOFU pinning until the final page (`nextCursor` absent).
+pub fn verify_tools_subset(
+    lockfile_path: &Path,
+    server_name: &str,
+    tools: &[Value],
+    mode: LockMode,
+) -> Result<VerificationReport> {
+    verify_tools_inner(lockfile_path, server_name, tools, mode, false, false)
+}
+
+fn verify_tools_inner(
+    lockfile_path: &Path,
+    server_name: &str,
+    tools: &[Value],
+    mode: LockMode,
+    check_removed: bool,
+    allow_pin: bool,
+) -> Result<VerificationReport> {
     let observed = hash_tools_list(tools);
     let mut lockfile = LockFile::load_or_empty(lockfile_path)?;
 
     let Some(existing) = lockfile.servers.get(server_name) else {
         match mode {
-            LockMode::Tofu => {
+            LockMode::Tofu if allow_pin => {
                 let now = Utc::now().to_rfc3339();
                 lockfile.updated_at = now.clone();
                 lockfile.servers.insert(
@@ -255,6 +278,15 @@ pub fn verify_or_pin_tools(
                 return Ok(VerificationReport {
                     verified: true,
                     pinned_now: true,
+                    tool_count: observed.len(),
+                    drifts: vec![],
+                });
+            }
+            LockMode::Tofu => {
+                // Staging an unpinned paginated server; full pin happens on the final page.
+                return Ok(VerificationReport {
+                    verified: true,
+                    pinned_now: false,
                     tool_count: observed.len(),
                     drifts: vec![],
                 });
@@ -299,12 +331,14 @@ pub fn verify_or_pin_tools(
         }
     }
 
-    for (name, expected) in &existing.tools {
-        if !observed.contains_key(name) {
-            drifts.push(DriftKind::ToolRemoved {
-                name: name.clone(),
-                expected_sha256: expected.sha256.clone(),
-            });
+    if check_removed {
+        for (name, expected) in &existing.tools {
+            if !observed.contains_key(name) {
+                drifts.push(DriftKind::ToolRemoved {
+                    name: name.clone(),
+                    expected_sha256: expected.sha256.clone(),
+                });
+            }
         }
     }
 

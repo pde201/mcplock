@@ -16,7 +16,7 @@ enum Framing {
 
 #[derive(Debug, Clone)]
 enum InFlight {
-    ToolsList,
+    ToolsList { is_cursor_request: bool },
     ToolCall(String),
 }
 
@@ -166,8 +166,15 @@ pub fn run_stdio_proxy(engine: FirewallEngine, cmd_and_args: &[String]) -> Resul
             } else {
                 if method == "tools/list" {
                     if let Some(ref req_id) = id {
+                        let is_cursor_request = msg
+                            .pointer("/params/cursor")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| !c.is_empty());
                         let mut guard = shared_req.lock().unwrap();
-                        guard.in_flight.insert(id_key(req_id), InFlight::ToolsList);
+                        guard.in_flight.insert(
+                            id_key(req_id),
+                            InFlight::ToolsList { is_cursor_request },
+                        );
                     }
                 }
                 write_mcp_message(&mut server_writer, &msg, framing)?;
@@ -198,7 +205,9 @@ pub fn run_stdio_proxy(engine: FirewallEngine, cmd_and_args: &[String]) -> Resul
                         let decision = {
                             let mut guard = shared_resp.lock().unwrap();
                             match kind {
-                                InFlight::ToolsList => guard.engine.inspect_tools_list(&result_val),
+                                InFlight::ToolsList { is_cursor_request } => guard
+                                    .engine
+                                    .inspect_tools_list_page(&result_val, is_cursor_request),
                                 InFlight::ToolCall(ref tool_name) => {
                                     guard.engine.inspect_tool_response(tool_name, &result_val)
                                 }
