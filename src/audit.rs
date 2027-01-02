@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use chrono::Utc;
 use rusqlite::{params, Connection};
 use std::path::Path;
 
@@ -79,7 +78,7 @@ impl AuditLog {
     }
 
     pub fn record(&self, event: &AuditEvent) -> Result<()> {
-        let ts = Utc::now().to_rfc3339();
+        let ts = crate::time::now_rfc3339();
         self.conn.execute(
             r#"
             INSERT INTO audit_events

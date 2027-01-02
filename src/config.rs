@@ -144,7 +144,7 @@ impl PolicyConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read policy file {}", path.display()))?;
-        let cfg: PolicyConfig = serde_yaml::from_str(&raw)
+        let cfg: PolicyConfig = crate::yaml::from_str(&raw)
             .with_context(|| format!("invalid YAML in policy file {}", path.display()))?;
         Ok(cfg)
     }
