@@ -1,0 +1,35 @@
+name: Dependency audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # New vulnerabilities turn up even when the code doesn't change.
+  schedule:
+    - cron: "27 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Vulnerable dependencies
+    runs-on: ubuntu-latest
+    env:
+      CARGO_AUDIT_VERSION: 0.23.0
+      CARGO_AUDIT_SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          audit="cargo-audit-x86_64-unknown-linux-gnu-v$CARGO_AUDIT_VERSION"
+          curl -fsSL -o cargo-audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$CARGO_AUDIT_VERSION/$audit.tgz"
+          echo "$CARGO_AUDIT_SHA256  cargo-audit.tgz" | sha256sum --check
+          tar -xzf cargo-audit.tgz -C bin --strip-components=1 "$audit/cargo-audit"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check dependencies for known vulnerabilities
+        run: cargo-audit audit
