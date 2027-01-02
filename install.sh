@@ -18,6 +18,7 @@ case "$OS" in
   Linux)
     case "$ARCH" in
       x86_64|amd64)  TARGET="x86_64-unknown-linux-gnu" ;;
+      arm64|aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
       *) echo "Unsupported Linux architecture: $ARCH (build from source with: cargo install mcplock)" >&2; exit 1 ;;
     esac
     ;;
