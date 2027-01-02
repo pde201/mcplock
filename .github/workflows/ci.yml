@@ -25,29 +25,23 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-  security:
-    name: Leaked secrets and vulnerable dependencies
+  secrets:
+    name: Leaked secrets
     runs-on: ubuntu-latest
     env:
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-      CARGO_AUDIT_VERSION: 0.23.0
-      CARGO_AUDIT_SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install gitleaks and cargo-audit
+      - name: Install gitleaks
         run: |
           mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
           curl -fsSL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "$GITLEAKS_SHA256  gitleaks.tgz" | sha256sum --check
           tar -xzf gitleaks.tgz -C bin gitleaks
-          audit="cargo-audit-x86_64-unknown-linux-gnu-v$CARGO_AUDIT_VERSION"
-          curl -fsSL -o cargo-audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$CARGO_AUDIT_VERSION/$audit.tgz"
-          echo "$CARGO_AUDIT_SHA256  cargo-audit.tgz" | sha256sum --check
-          tar -xzf cargo-audit.tgz -C bin --strip-components=1 "$audit/cargo-audit"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Scan new commits for leaked secrets
         env:
@@ -60,6 +54,3 @@ jobs:
             exit 1
           fi
           gitleaks git --redact --verbose --no-banner --log-opts="$RANGE"
-      - name: Check dependencies for known vulnerabilities
-        if: ${{ !cancelled() }}
-        run: cargo-audit audit

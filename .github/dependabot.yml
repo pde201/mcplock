@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Security fixes arrive separately, as soon as GitHub knows about them.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      # Pinned to a branch, not a release. It always installs the latest stable Rust.
+      - dependency-name: dtolnay/rust-toolchain
