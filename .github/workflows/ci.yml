@@ -12,8 +12,10 @@ jobs:
   test-and-redteam:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Run unit & stdio integration tests
         run: cargo test --locked
       - name: Run offline 15-attack red-team suite
@@ -22,3 +24,42 @@ jobs:
         run: cargo run --locked -- demo
       - name: Build release binary
         run: cargo build --release --locked
+
+  security:
+    name: Leaked secrets and vulnerable dependencies
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      CARGO_AUDIT_VERSION: 0.23.0
+      CARGO_AUDIT_SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks and cargo-audit
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  gitleaks.tgz" | sha256sum --check
+          tar -xzf gitleaks.tgz -C bin gitleaks
+          audit="cargo-audit-x86_64-unknown-linux-gnu-v$CARGO_AUDIT_VERSION"
+          curl -fsSL -o cargo-audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$CARGO_AUDIT_VERSION/$audit.tgz"
+          echo "$CARGO_AUDIT_SHA256  cargo-audit.tgz" | sha256sum --check
+          tar -xzf cargo-audit.tgz -C bin --strip-components=1 "$audit/cargo-audit"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan new commits for leaked secrets
+        env:
+          RANGE: ${{ github.event.pull_request.base.sha || github.event.before }}..${{ github.sha }}
+        run: |
+          # gitleaks passes without scanning anything when the range is invalid or empty.
+          count="$(git rev-list --count "$RANGE" --)"
+          if [ "$count" -eq 0 ]; then
+            echo "no commits in '$RANGE'" >&2
+            exit 1
+          fi
+          gitleaks git --redact --verbose --no-banner --log-opts="$RANGE"
+      - name: Check dependencies for known vulnerabilities
+        if: ${{ !cancelled() }}
+        run: cargo-audit audit
