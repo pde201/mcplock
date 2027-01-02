@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -133,7 +132,7 @@ impl LockFile {
     pub fn empty() -> Self {
         Self {
             version: 1,
-            updated_at: Utc::now().to_rfc3339(),
+            updated_at: crate::time::now_rfc3339(),
             servers: BTreeMap::new(),
         }
     }
@@ -265,7 +264,7 @@ fn verify_tools_inner(
     let Some(existing) = lockfile.servers.get(server_name) else {
         match mode {
             LockMode::Tofu if allow_pin => {
-                let now = Utc::now().to_rfc3339();
+                let now = crate::time::now_rfc3339();
                 lockfile.updated_at = now.clone();
                 lockfile.servers.insert(
                     server_name.to_string(),

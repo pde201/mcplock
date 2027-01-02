@@ -1,5 +1,4 @@
 use anyhow::{bail, Result};
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -198,7 +197,7 @@ fn main() -> Result<()> {
         } => {
             let cfg = load_policy_with_overrides(policy, lockfile, lock_mode, audit_db)?;
             let audit = AuditLog::open(&cfg.audit_db)?;
-            let session_id = format!("sess-{}", Utc::now().timestamp_millis());
+            let session_id = format!("sess-{}", jiff::Timestamp::now().as_millisecond());
             let engine = FirewallEngine::new(session_id, server, cfg, Some(audit))?;
             let exit_code = run_stdio_proxy(engine, &command)?;
             if exit_code != 0 {
@@ -217,7 +216,7 @@ fn main() -> Result<()> {
         } => {
             let cfg = load_policy_with_overrides(policy, lockfile, lock_mode, audit_db)?;
             let audit = AuditLog::open(&cfg.audit_db)?;
-            let session_id = format!("http-{}", Utc::now().timestamp_millis());
+            let session_id = format!("http-{}", jiff::Timestamp::now().as_millisecond());
             let engine = FirewallEngine::new(session_id, server, cfg, Some(audit))?;
             run_http_proxy(engine, &listen, &upstream)?;
         }
